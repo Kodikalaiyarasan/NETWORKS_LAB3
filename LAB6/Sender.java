@@ -1,19 +1,23 @@
+Import java.io.*;
 import java.net.*;
 import java.util.*;
 
-public class Sender {
+public class TCPSender {
 
     static final int WINDOW_SIZE = 4;
     static final int TIMEOUT = 3000;
 
     public static void main(String[] args) throws Exception {
 
-        DatagramSocket socket = new DatagramSocket();
+        Socket socket = new Socket("localhost", 5000);
 
-        InetAddress receiverAddress =
-                InetAddress.getByName("localhost");
+        BufferedReader in = new BufferedReader(
+                new InputStreamReader(socket.getInputStream())
+        );
 
-        int receiverPort = 5000;
+        PrintWriter out = new PrintWriter(
+                socket.getOutputStream(), true
+        );
 
         Scanner sc = new Scanner(System.in);
 
@@ -23,10 +27,13 @@ public class Sender {
         System.out.print("Enter packet size: ");
         int packetSize = sc.nextInt();
 
-        // --------------------------------------------------
-        // Divide message into packets
-        // --------------------------------------------------
+        if (packetSize <= 0) {
+            System.out.println("Packet size must be positive.");
+            socket.close();
+            return;
+        }
 
+        // Divide the message into packets
         ArrayList<String> packets = new ArrayList<>();
 
         int sequenceNumber = 0;
@@ -44,79 +51,48 @@ public class Sender {
 
         int totalPackets = packets.size();
 
-        System.out.println("\nTotal packets = "
-                + totalPackets);
-
-        System.out.println("Window Size = "
-                + WINDOW_SIZE);
-
-        System.out.println("\nPackets:");
+        System.out.println("\nTotal packets = " + totalPackets);
+        System.out.println("Window Size = " + WINDOW_SIZE);
 
         for (String p : packets) {
             System.out.println(p);
         }
 
-        System.out.println();
-
-        // --------------------------------------------------
         // Go-Back-N variables
-        // --------------------------------------------------
-
-        int base = 0;       // oldest unacknowledged packet
-        int nextSeq = 0;    // next packet to send
+        int base = 0;
+        int nextSeq = 0;
 
         long timerStart = 0;
 
         Random random = new Random();
 
-        // --------------------------------------------------
-        // Main Go-Back-N loop
-        // --------------------------------------------------
+        final double LOSS_PROBABILITY = 0.20;
 
+        // Main Go-Back-N loop
         while (base < totalPackets) {
 
-            // ----------------------------------------------
-            // Send packets while window has space
-            // ----------------------------------------------
-
+            // Send packets while the window has space
             while (nextSeq < totalPackets &&
-                    nextSeq < base + WINDOW_SIZE) {
+                   nextSeq < base + WINDOW_SIZE) {
 
                 String data = packets.get(nextSeq);
-
-                /*
-                 * Simulate packet loss.
-                 *
-                 * Change LOSS_PROBABILITY to 0
-                 * if you don't want packet loss.
-                 */
-
-                double LOSS_PROBABILITY = 0.20;
 
                 if (random.nextDouble() < LOSS_PROBABILITY) {
 
                     System.out.println(
-                            "SIMULATED LOSS -> Packet "
-                                    + nextSeq
+                            "SIMULATED LOSS -> Packet " + nextSeq
                     );
 
                 } else {
 
-                    sendPacket(
-                            socket,
-                            receiverAddress,
-                            receiverPort,
-                            data
-                    );
+                    out.println(data);
 
                     System.out.println(
-                            "Sent Packet -> "
-                                    + nextSeq
+                            "Sent Packet -> " + nextSeq
                     );
                 }
 
-                // Start timer when first packet
-                // in the window is sent.
+                // Start timer for the oldest outstanding packet
                 if (base == nextSeq) {
                     timerStart = System.currentTimeMillis();
                 }
@@ -124,105 +100,68 @@ public class Sender {
                 nextSeq++;
             }
 
-            // ----------------------------------------------
-            // Wait for ACK
-            // ----------------------------------------------
-
             try {
 
+                // Wait for ACK, checking the timer periodically
                 socket.setSoTimeout(500);
 
-                byte[] buffer = new byte[1024];
+                String ackMessage = in.readLine();
 
-                DatagramPacket ackPacket =
-                        new DatagramPacket(
-                                buffer,
-                                buffer.length
-                        );
-
-                socket.receive(ackPacket);
-
-                String ackMessage =
-                        new String(
-                                ackPacket.getData(),
-                                0,
-                                ackPacket.getLength()
-                        );
+                if (ackMessage == null) {
+                    throw new EOFException("Receiver disconnected.");
+                }
 
                 // ACK format: ACK:x
-                int ackNumber =
-                        Integer.parseInt(
-                                ackMessage.substring(4)
-                        );
+                int ackNumber = Integer.parseInt(
+                        ackMessage.substring(4)
+                );
 
                 System.out.println(
                         "Received ACK -> " + ackNumber
                 );
 
-                // ------------------------------------------
-                // Cumulative ACK
-                // ------------------------------------------
-
-                if (ackNumber >= base) {
+                // Slide the window using cumulative ACK
+                if (ackNumber >= base && ackNumber < nextSeq) {
 
                     base = ackNumber + 1;
 
                     System.out.println(
-                            "Window slides. New base = "
-                                    + base
+                            "Window slides. New base = " + base
                     );
 
-                    // Start timer for next oldest packet
+                    // Restart timer for the new oldest packet
                     if (base < nextSeq) {
-                        timerStart =
-                                System.currentTimeMillis();
+                        timerStart = System.currentTimeMillis();
                     }
                 }
 
             } catch (SocketTimeoutException e) {
 
-                // ------------------------------------------
-                // Timer expired
-                // ------------------------------------------
-
+                // Check whether the retransmission timer expired
                 if (base < nextSeq) {
 
                     long elapsed =
-                            System.currentTimeMillis()
-                                    - timerStart;
+                            System.currentTimeMillis() - timerStart;
 
                     if (elapsed >= TIMEOUT) {
 
-                        System.out.println(
-                                "\n*** TIMEOUT ***"
-                        );
+                        System.out.println("\n*** TIMEOUT ***");
 
                         System.out.println(
-                                "Retransmitting from Packet "
-                                        + base
+                                "Retransmitting from Packet " + base
                         );
 
-                        // ----------------------------------
-                        // Go-Back-N retransmission
-                        // ----------------------------------
-
+                        // Go-Back-N: retransmit all outstanding packets
                         for (int i = base; i < nextSeq; i++) {
 
-                            sendPacket(
-                                    socket,
-                                    receiverAddress,
-                                    receiverPort,
-                                    packets.get(i)
-                            );
+                            out.println(packets.get(i));
 
                             System.out.println(
-                                    "Retransmitted Packet -> "
-                                            + i
+                                    "Retransmitted Packet -> " + i
                             );
                         }
 
-                        timerStart =
-                                System.currentTimeMillis();
+                        timerStart = System.currentTimeMillis();
 
                         System.out.println();
                     }
@@ -234,30 +173,12 @@ public class Sender {
                 "\nAll packets successfully transmitted!"
         );
 
+        out.println("END");
+
         socket.close();
     }
-
-    // ------------------------------------------------------
-    // Function to send packet
-    // ------------------------------------------------------
-
-    static void sendPacket(
-            DatagramSocket socket,
-            InetAddress address,
-            int port,
-            String message
-    ) throws Exception {
-
-        byte[] data = message.getBytes();
-
-        DatagramPacket packet =
-                new DatagramPacket(
-                        data,
-                        data.length,
-                        address,
-                        port
-                );
-
-        socket.send(packet);
-    }
 }
+
+
+
+Explai thsi code line by line in detail
