@@ -119,3 +119,6 @@ public class DVR {
         for (Router r : routers) r.print();
     }
 }
+
+
+Exercise 1         Date: 08.12.2026 Design and Development of a Personal Portfolio Website Design and develop a responsive personal portfolio website using HTML, CSS and JavaScript to showcase your personal details, educational qualifications (10th and 12th standard), semester-wise GPA and CGPA (till 4th semester), technical skills, projects completed, internship experiences, certifications (NPTEL/Online courses), achievements, events participated/organized, specific roles in club activities, volunteering experience, and contact information. Ensure that the website has an attractive user interface, interactive features, and appropriate navigation. Also, consider the privacy and security of the personal information displayed on your website. 
